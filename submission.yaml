@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-name: my-harness
-model_api: google-cloud/claude-opus-5-5
+name: nobanks-ple
+model_api: google-cloud/gemini-3.8-flash
 install: >-
   npm ci --prefix {src} --no-fund --no-audit
   && uv venv --python 3.12 /opt/harness/venv

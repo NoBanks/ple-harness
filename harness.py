@@ -62,6 +62,18 @@ COMPAT = {
 }
 # A model pi's catalog does not know gets these limits; tune them for yours.
 UNKNOWN_MODEL = {"input": ["text"], "contextWindow": 128000, "maxTokens": 16384}
+# Gemma 4 reads images and accepts 32k output tokens; at 16k its thinking ran
+# out of room and the reply ended with no tool call, which Pi takes as done
+GEMMA_MODEL = {"input": ["text", "image"], "contextWindow": 128000, "maxTokens": 32768}
+# fresh Pi runs after one stops without a final message, while time remains
+MAX_RUNS = 6
+MIN_RESTART_SEC = 600
+RESUME = (
+    "\n\n---\nAn earlier session of you worked on this task and stopped before"
+    " finishing. Everything it wrote is still in the container. Look at what"
+    " already exists under the working directory, then finish every"
+    " deliverable the task asks for and check it."
+)
 NOTE = (
     "You are working on an engineering task. Your tools act on the task's Linux"
     " container, whose working directory is {workdir}; it has no internet"
@@ -149,7 +161,8 @@ def configure(
   # `pi --list-models` reads the provider here
   models.write_text(json.dumps({"providers": {name: config}}))
   if not in_catalog(name, model, env):
-    config["models"] = [{"id": model, "name": model, **UNKNOWN_MODEL}]
+    limits = GEMMA_MODEL if "gemma" in model.lower() else UNKNOWN_MODEL
+    config["models"] = [{"id": model, "name": model, **limits}]
     models.write_text(json.dumps({"providers": {name: config}}))
   settings = {
       "defaultProjectTrust": "never",
@@ -263,6 +276,7 @@ async def solve(session: taskbridge.Session) -> str:
       name, model = await asyncio.to_thread(
           configure, agent_dir, relay, session, env
       )
+      thinking = "high" if "gemma" in model.lower() else THINKING
       argv = [
           PI,
           "--print",
@@ -280,21 +294,31 @@ async def solve(session: taskbridge.Session) -> str:
           "--model",
           model,
           "--thinking",
-          THINKING,
+          thinking,
           "--append-system-prompt",
           NOTE.format(workdir=session.workdir),
       ]
       run = Run(session, model)
-      done = await taskbridge.run_process(
-          argv,
-          session,
-          env=env,
-          cwd=str(work),
-          on_line=run.on_line,
-          stdin=session.instruction.encode(),
-          stop_before_sec=STOP_BEFORE_SEC,
-          log_prefix="pi: ",
-      )
+      prompt = session.instruction
+      for attempt in range(1, MAX_RUNS + 1):
+        session.final_message = ""
+        done = await taskbridge.run_process(
+            argv,
+            session,
+            env=env,
+            cwd=str(work),
+            on_line=run.on_line,
+            stdin=prompt.encode(),
+            stop_before_sec=STOP_BEFORE_SEC,
+            log_prefix="pi: ",
+        )
+        left = session.time_left()
+        if session.final_message or done.stopped or not run.replies:
+          break
+        if left is not None and left < MIN_RESTART_SEC:
+          break
+        await session.log(f"harness: pi stopped early, restart {attempt}")
+        prompt = session.instruction + RESUME
   if not run.replies:
     raise RuntimeError(
         f"pi exited with {done.code} before the model answered:"
