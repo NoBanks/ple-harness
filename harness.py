@@ -48,6 +48,7 @@ import asyncio
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -105,7 +106,7 @@ MIN_RESTART_SEC = 600
 # when the model's endpoint fails past Pi's own retries (an outage, a rate
 # limit), wait OUTAGE_WAIT_SEC and resume, for up to OUTAGE_MAX_SEC of waiting
 OUTAGE_WAIT_SEC = 120
-OUTAGE_MAX_SEC = 1800
+OUTAGE_MAX_SEC = 3600
 RESUME = (
     "\n\n---\nAn earlier session of you worked on this task and stopped before"
     " finishing. Everything it wrote is still in the container. Look at what"
@@ -115,13 +116,20 @@ RESUME = (
 # brief.py runs in the task container before the first model call
 BRIEF = HERE / "brief.py"
 BRIEF_TIMEOUT_SEC = 240
+# the pack's hard limit in characters; a model with a smaller context window
+# gets one character per token of its window
+MAX_PACK_CHARS = 240_000
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 BRIEF_NOTE = (
-    "\n\n---\nBriefing pack, prepared before you started: an inventory of the"
-    " working directory and the text extracted from its documents. It is an"
-    " extract, not the record. Open the files themselves where layout, tables,"
-    " drawings or exact figures matter, and use the task's tools for anything"
-    " that is not a file.\n\n"
+    "\n\n---\nBriefing pack, made before any work on the task began: an"
+    " inventory of the working directory as it was given and the text"
+    " extracted from its documents. Files written since then are not in it."
+    " It is an extract, not the record. Open the files themselves where"
+    " layout, tables, drawings or exact figures matter, and use the task's"
+    " tools for anything that is not a file.\n\n"
 )
+# a reply that ends with one of these stop reasons is not a finished answer
+UNFINISHED = {"toolUse", "tool_use", "error", "aborted", "length"}
 # the checking session gets this much of the task's time (time_share caps it at
 # a quarter of what is left), and is skipped when less than REVIEW_MIN_SEC is left
 REVIEW_RESERVE_SEC = 1800
@@ -132,16 +140,18 @@ NOTE = (
     "You are working on an engineering task, as the engineer responsible for"
     " it. Your tools act on the task's Linux container, whose working"
     " directory is {workdir}; it has no internet access. You have about"
-    " {minutes} minutes in all.\n\n"
+    " {minutes} minutes for this session; it is stopped when they are up.\n\n"
     "How to work:\n"
     "1. Read the whole instruction. List every question it asks and every"
     " deliverable it names, with the exact file name, format, location, form"
     " or template, author, recipients and date it asks for.\n"
-    "2. Take stock of the record before you conclude anything. A briefing"
-    " pack after the instruction lists the files in the working directory"
-    " and holds the text of its documents: read all of it, then open what it"
-    " could not capture (drawings, images, large files) and look at the tools"
-    " you have. Weigh every document that could bear on the task, including"
+    "2. Take stock of the record before you conclude anything. When a"
+    " briefing pack follows the instruction, it lists the files in the"
+    " working directory and holds the text of its documents: read all of it,"
+    " then open what it could not capture (drawings, images, large files)."
+    " When none follows, list the files yourself and open every document."
+    " Look at the tools you have. Weigh every document that could bear on"
+    " the task, including"
     " the ones that look peripheral. Project records hold"
     " superseded revisions, amended figures and documents that disagree."
     " Decide which source governs (the latest revision, the certified or"
@@ -187,7 +197,9 @@ REVIEW = (
     " complete it. Check again after every change.\n"
     "5. Keep your own notes and scripts under /tmp, and remove from the"
     " working directory any notes, drafts or helper files that are not part"
-    " of the answer.\n\n"
+    " of the answer. Never delete or overwrite a file that was given with"
+    " the task. Save each repair as soon as it is made: this session is"
+    " stopped when its time is up.\n\n"
     "End with the final message for the person who asked: what is delivered"
     " and where, with the main results. It replaces the earlier report, so it"
     " must stand on its own.\n\nThe earlier session's report:\n"
@@ -309,8 +321,19 @@ class Run:
     # the checking session keeps its text here until it ends cleanly, so a
     # half-finished check never replaces the solving session's final message
     self.publish, self.text = publish, ""
-    # whether the last assistant message was a model error Pi gave up on
-    self.failed = False
+    # the last assistant message: its text, how it ended, and whether it was
+    # a model error Pi gave up on
+    self.last, self.stop, self.failed = "", "", False
+
+  def begin(self) -> int:
+    """Clears the last-message state before a new Pi run; returns `replies`."""
+    self.last, self.stop, self.failed = "", "", False
+    return self.replies
+
+  @property
+  def finished(self) -> bool:
+    """Whether the run's last message was a complete answer with text."""
+    return bool(self.last) and self.stop not in UNFINISHED and not self.failed
 
   async def on_event(self, event: dict[str, Any]) -> None:
     """Processes a parsed JSON event from Pi, updating final message and usage.
@@ -326,11 +349,13 @@ class Run:
           for b in message.get("content") or []
           if b.get("type") == "text"
       )
-      if text.strip():
-        self.text = text.strip()
+      self.last = text.strip()
+      self.stop = str(message.get("stopReason") or "")
+      if self.last:
+        self.text = self.last
         if self.publish:
           self.session.final_message = self.text
-      self.failed = message.get("stopReason") == "error"
+      self.failed = self.stop == "error"
       if self.failed:
         await self.session.log(
             f"pi: model error: {message.get('errorMessage')}"
@@ -366,7 +391,7 @@ class Run:
       await self.on_event(event)
 
 
-async def briefing(session: taskbridge.Session) -> str:
+async def briefing(session: taskbridge.Session, limit: int) -> str:
   """Builds the briefing pack in the task container, without a model call.
 
   Any failure (no `python3` in the container, a timeout, an unreadable file)
@@ -374,26 +399,45 @@ async def briefing(session: taskbridge.Session) -> str:
 
   Args:
     session: Active task session.
+    limit: The most characters the pack may hold.
 
   Returns:
     `BRIEF_NOTE` and the pack's text, or an empty string.
   """
+  if session.workdir.rstrip("/") == "":
+    await session.log("harness: no briefing pack: the working directory is /")
+    return ""
   script, out = "/tmp/.ple-brief.py", "/tmp/.ple-brief.txt"
+  run = f"python3 {script} {shlex.quote(session.workdir)} {out}"
+  # `timeout` ends the script even if the evaluator's own limit does not
+  guard = BRIEF_TIMEOUT_SEC - 15
   try:
     await session.write_file(script, BRIEF.read_bytes())
     done = await session.exec(
-        f"python3 {script} {shlex.quote(session.workdir)} {out}",
+        "if command -v timeout >/dev/null 2>&1;"
+        f" then timeout -k 5 {guard} {run}; else {run}; fi",
         timeout_sec=BRIEF_TIMEOUT_SEC,
     )
     text = ""
     if done.get("exit_code") == 0:
-      text = (await session.read_file(out)).decode("utf-8", "replace").strip()
+      text = (await session.read_file(out)).decode("utf-8", "replace")
     await session.exec(f"rm -f {script} {out}", timeout_sec=30)
-  except (taskbridge.TaskError, OSError, ValueError) as exc:
+  except taskbridge.Cancelled:
+    raise
+  except Exception as exc:  # pylint: disable=broad-exception-caught
     await session.log(f"harness: no briefing pack: {type(exc).__name__}: {exc}")
     return ""
+  text = CONTROL.sub("", text).strip()
+  if len(text) > limit:
+    text = text[:limit] + "\n[the briefing pack is cut here; read the rest from the files]"
   await session.log(f"harness: briefing pack, {len(text)} characters")
   return BRIEF_NOTE + text if text else ""
+
+
+def minutes_for(session: taskbridge.Session, reserve: float) -> int:
+  """Returns the minutes a Pi run started now gets, as `run_process` cuts it."""
+  share = taskbridge.time_share(session.time_left(), reserve)
+  return max(1, round((share or 21600) / 60))
 
 
 async def solve(session: taskbridge.Session) -> str:
@@ -410,7 +454,7 @@ async def solve(session: taskbridge.Session) -> str:
     The final message produced by Pi.
 
   Raises:
-    RuntimeError: If Pi exits before the model produces any assistant reply.
+    RuntimeError: If Pi never got an assistant reply from the model.
   """
   with tempfile.TemporaryDirectory(
       prefix="pi-",
@@ -437,7 +481,7 @@ async def solve(session: taskbridge.Session) -> str:
           configure, agent_dir, relay, session, env
       )
       thinking = "high" if "gemma" in model.lower() else THINKING
-      argv = [
+      base = [
           PI,
           "--print",
           "--mode",
@@ -456,41 +500,53 @@ async def solve(session: taskbridge.Session) -> str:
           "--thinking",
           thinking,
           "--append-system-prompt",
-          NOTE.format(
-              workdir=session.workdir,
-              minutes=round((session.time_left() or 21600) / 60),
-          ),
       ]
+
+      def argv(reserve: float) -> list[str]:
+        """Returns Pi's command line, telling it the time this run gets."""
+        note = NOTE.format(
+            workdir=session.workdir, minutes=minutes_for(session, reserve)
+        )
+        return base + [note]
+
       run = Run(session, model)
-      pack = await briefing(session)
+      window = limits_for(model)["contextWindow"]
+      pack = await briefing(session, min(MAX_PACK_CHARS, window))
       prompt = session.instruction + pack
-      restarts = waited = 0
+      restarts = waited = choked = 0
       while True:
-        session.final_message = ""
-        run.failed = False
+        before = run.begin()
         done = await taskbridge.run_process(
-            argv,
+            argv(REVIEW_RESERVE_SEC),
             session,
             env=env,
             cwd=str(work),
             on_line=run.on_line,
-            stdin=prompt.encode(),
+            stdin=prompt.encode("utf-8", "replace"),
             # leaves the checking session its share of the time
             stop_before_sec=REVIEW_RESERVE_SEC,
             log_prefix="pi: ",
         )
+        answered = run.replies - before
         left = session.time_left()
-        if done.stopped or not run.replies:
-          break
-        if session.final_message and not run.failed:
+        if done.stopped or run.finished:
           break
         if left is not None and left < MIN_RESTART_SEC:
           break
-        if run.failed:
-          # the model's endpoint failed past Pi's own retries: wait, go on
+        if run.failed or not answered:
+          # the model's endpoint failed past Pi's own retries, or Pi ended
+          # before any reply: wait, then go on from the files
           if waited >= OUTAGE_MAX_SEC:
             break
-          await session.log("harness: model unavailable, waiting to resume")
+          if pack and answered <= 1:
+            choked += 1
+            if choked >= 2:
+              # the request itself may be what fails: go on without the pack
+              await session.log("harness: dropping the briefing pack")
+              pack = ""
+          await session.log(
+              f"harness: model unavailable (pi exit {done.code}), waiting"
+          )
           await asyncio.sleep(OUTAGE_WAIT_SEC)
           waited += OUTAGE_WAIT_SEC
         else:
@@ -510,7 +566,7 @@ async def solve(session: taskbridge.Session) -> str:
 
 async def review(
     session: taskbridge.Session,
-    argv: list[str],
+    argv: Any,
     env: dict[str, str],
     cwd: str,
     model: str,
@@ -520,12 +576,13 @@ async def review(
 
   The checker starts with an empty context, so it re-reads the instruction and
   the deliverables on disk instead of the solving session's reasoning. Its
-  final message replaces the solving session's only when it ends by itself; a
-  check cut short by the deadline or by a model error keeps the earlier one.
+  final message replaces the solving session's only when it ends by itself with
+  a complete answer; a check cut short by the deadline, by a model error or by
+  a crash keeps the earlier one.
 
   Args:
     session: Active task session.
-    argv: The Pi command line of the solving session.
+    argv: Returns Pi's command line for a run with a given time reserve.
     env: Environment dictionary passed to Pi subprocesses.
     cwd: Pi's scratch working directory.
     model: Model identifier string, for usage reports.
@@ -533,7 +590,9 @@ async def review(
   """
   first = session.final_message
   report = first[:MAX_QUOTED_CHARS] or "(it stopped without a report)"
-  prompt = (session.instruction + pack + REVIEW + report).encode()
+  prompt = (session.instruction + pack + REVIEW + report).encode(
+      "utf-8", "replace"
+  )
   for attempt in (1, 2):
     left = session.time_left()
     if left is not None and left < REVIEW_MIN_SEC:
@@ -542,7 +601,7 @@ async def review(
     check = Run(session, model, publish=False)
     await session.log(f"harness: checking session {attempt} starts")
     done = await taskbridge.run_process(
-        argv,
+        argv(STOP_BEFORE_SEC),
         session,
         env=env,
         cwd=cwd,
@@ -551,14 +610,20 @@ async def review(
         stop_before_sec=STOP_BEFORE_SEC,
         log_prefix="pi: ",
     )
-    clean = bool(check.text) and not done.stopped and not check.failed
+    clean = check.finished and not done.stopped
     await session.log(
         f"harness: checking session ended, clean={clean},"
-        f" stopped={done.stopped}, replies={check.replies}"
+        f" stopped={done.stopped}, exit={done.code}, replies={check.replies}"
     )
-    if clean or (check.text and not first):
+    if clean:
+      session.final_message = check.last
+    elif check.text and not first:
       session.final_message = check.text
-    if clean or done.stopped or not check.failed:
+    if clean or done.stopped or attempt == 2:
       return
-    # a model error ended the check: wait once, then check again
-    await asyncio.sleep(OUTAGE_WAIT_SEC)
+    left = session.time_left()
+    if left is not None and left < OUTAGE_WAIT_SEC + REVIEW_MIN_SEC:
+      return
+    if check.failed or not check.replies:
+      # a model error ended the check: wait once, then check again
+      await asyncio.sleep(OUTAGE_WAIT_SEC)

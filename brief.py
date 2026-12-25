@@ -34,6 +34,7 @@ import html
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -45,6 +46,9 @@ FILE_CHARS = 30_000  # one document's share before the pack is balanced
 LIST_FILES = 800  # the inventory names this many files, then counts the rest
 MAX_BYTES = 40 << 20  # a larger file is listed, not opened
 BUDGET_SEC = 150  # stop extracting after this long
+FILE_SEC = 40  # one document may take this long
+ZIP_PART_BYTES = 25 << 20  # an Office part larger than this unpacked is skipped
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
 TEXT = {
     ".txt", ".md", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".ini",
@@ -56,6 +60,7 @@ START = time.monotonic()
 
 def clip(text, limit):
   """Returns `text` cut to `limit` characters, keeping its head and tail."""
+  text = CONTROL.sub("", text)
   text = re.sub(r"[ \t]+\n", "\n", text)
   text = re.sub(r"\n{3,}", "\n\n", text).strip()
   if len(text) <= limit:
@@ -67,6 +72,17 @@ def clip(text, limit):
       + f"\n[... {cut} characters cut here; read the file for them ...]\n"
       + text[len(text) - (limit - head) :]
   )
+
+
+def part(z, name):
+  """Returns a zip member as text, or nothing when it unpacks too large."""
+  if z.getinfo(name).file_size > ZIP_PART_BYTES:
+    return ""
+  return z.read(name).decode("utf-8", "replace")
+
+
+def late(signum, frame):
+  raise TimeoutError("one document took too long")
 
 
 def xml_text(data, paragraph, cell=None):
@@ -88,8 +104,7 @@ def docx(path):
     names.sort(key=lambda n: (not n.endswith("document.xml"), n))
     parts = []
     for n in names:
-      data = z.read(n).decode("utf-8", "replace")
-      parts.append(xml_text(data, r"</w:p>", r"</w:tc>"))
+      parts.append(xml_text(part(z, n), r"</w:p>", r"</w:tc>"))
   return "\n".join(p for p in parts if p)
 
 
@@ -101,7 +116,7 @@ def pptx(path):
     )
     out = []
     for i, n in enumerate(slides, 1):
-      text = xml_text(z.read(n).decode("utf-8", "replace"), r"</a:p>")
+      text = xml_text(part(z, n), r"</a:p>")
       out.append(f"[slide {i}]\n{text}")
   return "\n".join(out)
 
@@ -112,14 +127,24 @@ def xlsx(path):
     names = z.namelist()
     shared = []
     if "xl/sharedStrings.xml" in names:
-      data = z.read("xl/sharedStrings.xml").decode("utf-8", "replace")
+      data = part(z, "xl/sharedStrings.xml")
       for item in re.findall(r"<si>(.*?)</si>", data, re.S):
         shared.append(html.unescape("".join(re.findall(r"<t[^>]*>([^<]*)</t>", item))))
+    # a sheet's title: workbook.xml names it by relationship id, and the
+    # relationships file maps that id to the sheetN.xml part
     titles = {}
-    if "xl/workbook.xml" in names:
-      book = z.read("xl/workbook.xml").decode("utf-8", "replace")
-      for i, name in enumerate(re.findall(r'<sheet\s[^>]*name="([^"]*)"', book), 1):
-        titles[i] = html.unescape(name)
+    if "xl/workbook.xml" in names and "xl/_rels/workbook.xml.rels" in names:
+      targets = {}
+      for rel in re.findall(r"<Relationship\s[^>]*>", part(z, "xl/_rels/workbook.xml.rels")):
+        rid = re.search(r'\bId="([^"]*)"', rel)
+        target = re.search(r'\bTarget="([^"]*)"', rel)
+        if rid and target:
+          targets[rid.group(1)] = target.group(1).split("/")[-1]
+      for sheet in re.findall(r"<sheet\s[^>]*>", part(z, "xl/workbook.xml")):
+        name = re.search(r'\bname="([^"]*)"', sheet)
+        rid = re.search(r'\br:id="([^"]*)"', sheet)
+        if name and rid and rid.group(1) in targets:
+          titles[targets[rid.group(1)]] = html.unescape(name.group(1))
     sheets = sorted(
         (n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)),
         key=lambda n: int(re.findall(r"\d+", n)[-1]),
@@ -127,8 +152,8 @@ def xlsx(path):
     out = []
     for n in sheets:
       number = int(re.findall(r"\d+", n)[-1])
-      out.append(f"[sheet {titles.get(number, number)}]")
-      data = z.read(n).decode("utf-8", "replace")
+      out.append(f"[sheet {titles.get(n.split('/')[-1], number)}]")
+      data = part(z, n)
       for row in re.findall(r"<row[^>]*>(.*?)</row>", data, re.S):
         cells = []
         for ref, attrs, body in re.findall(r'<c\s+r="([A-Z]+\d+)"([^>]*?)(?:/>|>(.*?)</c>)', row, re.S):
@@ -193,11 +218,22 @@ def strip_tags(text):
 
 
 def plain(path):
+  size = os.path.getsize(path)
   with open(path, "rb") as f:
     data = f.read(4 * FILE_CHARS)
-  if b"\x00" in data[:4096]:
+  if b"\x00" in data:
     return ""
-  return data.decode("utf-8", "replace")
+  try:
+    text = data.decode("utf-8")
+  except UnicodeDecodeError:
+    # a cut multi-byte character at the end, or a Windows-1252 file
+    try:
+      text = data[:-4].decode("utf-8") if size > len(data) else data.decode("cp1252")
+    except UnicodeDecodeError:
+      text = data.decode("utf-8", "replace")
+  if size > len(data):
+    text += f"\n[only the first {len(data)} of {size} bytes are shown; read the file for the rest]"
+  return text
 
 
 READERS = {
@@ -226,6 +262,10 @@ def main(root, out_path):
         files.append((os.path.relpath(path, root), os.path.getsize(path), path))
       except OSError:
         continue
+  if not files:
+    # nothing to brief on: an empty pack adds nothing to the prompt
+    open(out_path, "w").close()
+    return
   lines = [
       f"Inventory of {root}: {len(files)} files, {size_text(sum(f[1] for f in files))} in all.",
   ]
@@ -243,9 +283,15 @@ def main(root, out_path):
       unread.append(rel)
       continue
     try:
+      if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, late)
+        signal.alarm(FILE_SEC)
       text = (reader(path) or "").strip()
     except Exception:  # pylint: disable=broad-exception-caught
       text = ""
+    finally:
+      if hasattr(signal, "SIGALRM"):
+        signal.alarm(0)
     if text:
       texts.append((rel, text))
     else:
@@ -253,16 +299,28 @@ def main(root, out_path):
   cap = FILE_CHARS
   while cap > 400 and sum(min(len(t), cap) for _, t in texts) > TOTAL_CHARS:
     cap = int(cap * 0.85)
-  body = []
+  body, used, left_out = [], 0, []
   for rel, text in texts:
-    body.append(f"\n===== {rel} =====\n{clip(text, cap)}")
+    piece = f"\n===== {rel} =====\n{clip(text, cap)}"
+    # many small files can still pass the total: the rest are named, not shown
+    if used + len(piece) > TOTAL_CHARS + FILE_CHARS:
+      left_out.append(rel)
+      continue
+    body.append(piece)
+    used += len(piece)
+  if left_out:
+    lines.append(
+        f"The pack is full: {len(left_out)} readable documents are not shown"
+        " below, starting with " + ", ".join(left_out[:40])
+        + (" ..." if len(left_out) > 40 else "") + ". Read them with your tools."
+    )
   if unread:
     lines.append(
         "No text could be extracted from: " + ", ".join(unread[:60])
         + (" ..." if len(unread) > 60 else "")
         + ". Open these with your tools."
     )
-  with open(out_path, "w", encoding="utf-8") as f:
+  with open(out_path, "w", encoding="utf-8", errors="replace") as f:
     f.write("\n".join(lines) + "\n" + "\n".join(body) + "\n")
 
 
