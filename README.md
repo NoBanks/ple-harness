@@ -1,19 +1,32 @@
-# Submission template: Pi on Claude Opus 5.5
+# nobanks-ple
 
-A working entry for the Physical-Engineering’s Last Exam harness competition: the [Pi](https://github.com/badlogic/pi-mono) coding agent calling `google-cloud/claude-opus-5-5`.
+An entry for the Physical-Engineering's Last Exam harness competition. It runs the [Pi](https://github.com/badlogic/pi-mono) coding agent on one sponsored model, in three steps per task.
 
-## Use it
+Built from the competition's Pi submission template. What this entry adds is in `brief.py` and `harness.py`.
 
-1. Click **Use this template**. Public works. Make it private if you add a `.env` with API keys or want to keep your code to yourself, and install the [PLE-submission](https://github.com/apps/ple-submission) app on it.
-2. Clone it next to the competition repository and set `name` in `submission.yaml`.
-3. From the competition repository, check the entry and run the dev set (a `google-cloud` model needs a local proxy, see `docs/models.md`):
-   ```bash
-   uv run python -m kit check ../your-repo
-   uv run python eval/run.py ../your-repo     # writes artifacts/
-   ```
-4. Commit everything, `artifacts/` included, push, and submit the commit on the competition site.
+## How a task runs
 
-`artifacts/` already holds a dev-set run of Pi on Claude Opus 5.5 over all 29 dev tasks, so the template can be submitted unchanged. Once you change anything, `name` included, step 3 replaces it with your harness's run.
+1. **Briefing pack, no model call.** `brief.py` runs inside the task container. It lists every file in the working directory and extracts the text of the documents it finds: docx, xlsx (cell values and formulas), pptx, pdf, eml, html, csv, json and plain text, capped at 180,000 characters. The pack is appended to the first prompt, so the model starts from the whole project record and does not spend its first twenty tool calls opening files one at a time. If the container has no `python3`, or the pack fails for any reason, the task runs without it.
+2. **Solving session.** Pi works to a seven-step method in the system prompt (`NOTE`): list every question and deliverable; weigh the whole record and say which source governs when documents disagree; compute in code with units; for mechanically checked designs reach a feasible result first and improve after; keep scratch files out of the working directory; answer every question with a number, a unit, a basis and a disposition; read each deliverable back from disk.
+3. **Checking session.** A second Pi session starts with an empty context. It gets the instruction, the pack and the first session's report as a quote. It lists the requirements again, opens the deliverables, recomputes what the conclusions rest on, runs the checks the task names, repairs what it can show is wrong, cleans the working directory and writes the final message.
+
+## Guards
+
+| Guard | What it does |
+|---|---|
+| Restart | Pi stopped without a final message: a new session continues on the same files, up to 6 times |
+| Outage | The model's endpoint failed past Pi's 8 retries: wait 2 minutes and resume, for up to 30 minutes of waiting |
+| Reserve | The last 30 minutes of the task's time are kept for the check. No check starts with under 4 minutes left |
+| Final message | A check that was cut off or ended on a model error never replaces the solving session's final message |
+
+## Run it
+
+From the competition repository, with this repository cloned next to it (a `google-cloud` model needs a local proxy, see the competition's `docs/models.md`):
+
+```bash
+uv run python -m kit check ../ple-harness
+uv run python eval/run.py ../ple-harness     # writes artifacts/
+```
 
 ## Files
 
@@ -21,9 +34,14 @@ A working entry for the Physical-Engineering’s Last Exam harness competition: 
 |---|---|
 | `submission.yaml` | The model, and the install and start commands |
 | `serve.py` | The WebSocket endpoint: hands each task to `harness.solve` |
-| `harness.py` | Runs Pi on each task. Edit `NOTE` (prompt), `THINKING`, or `UNKNOWN_MODEL` (limits for a model Pi doesn't know) |
+| `harness.py` | The three steps and the guards. `NOTE` is the method prompt, `REVIEW` the checking prompt |
+| `brief.py` | The briefing pack. Standard library only; runs in the task container |
 | `task-tools.ts` | Points Pi's `read`, `write`, `edit` and `bash` tools at the task container |
 | `taskbridge.py` | The competition protocol |
-| `package.json`, `package-lock.json` | Pi 1.1.0 and every package it uses, pinned. To upgrade, edit `package.json`, run `npm install --package-lock-only`, commit both |
+| `package.json`, `package-lock.json` | Pi 1.1.0 and every package it uses, pinned |
 | `artifacts/` | The dev-set artifacts the portal grades, one folder per dev task |
-| `AGENTS.md` | The full rules, for a coding agent working on your entry |
+| `AGENTS.md` | The competition's rules, for a coding agent working on this entry |
+
+## License
+
+Apache 2.0, as in the template. See `LICENSE`.
