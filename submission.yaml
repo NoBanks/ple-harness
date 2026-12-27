@@ -13,7 +13,7 @@
 # limitations under the License.
 
 name: nobanks-ple
-model_api: google-cloud/gemini-3.8-flash
+model_api: google-cloud/gemini-4-hydrogen
 install: >-
   npm ci --prefix {src} --no-fund --no-audit
   && uv venv --python 3.12 /opt/harness/venv

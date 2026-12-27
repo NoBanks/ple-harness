@@ -136,6 +136,124 @@ export function isLocalTemp(p: string, tmp: string): boolean {
 }
 
 /**
+ * A session's budget: tool calls and a clock. The harness sets it through the
+ * PLE_PACE_* environment variables; the model is told where it stands in its
+ * tool results, and calls past `hard` are refused.
+ */
+export interface Pace {
+	soft: number; // tool calls the session is planned for
+	hard: number; // tool calls after which further calls are refused
+	used: number; // calls made by earlier runs of the same session
+	t0: number; // epoch seconds when the budget's clock started, 0 for none
+	t1: number; // epoch seconds when the session is stopped, 0 for none
+	role: "solve" | "check";
+}
+
+/** Reads the budget from the environment; null when the harness set none. */
+export function paceFromEnv(env: Record<string, string | undefined>): Pace | null {
+	const num = (key: string) => {
+		const n = Number(env[key] ?? "");
+		return Number.isFinite(n) && n > 0 ? n : 0;
+	};
+	const soft = Math.floor(num("PLE_PACE_SOFT"));
+	if (soft < 1) return null;
+	const hard = Math.floor(num("PLE_PACE_HARD"));
+	const t0 = num("PLE_PACE_T0");
+	const t1 = num("PLE_PACE_T1");
+	const timed = t0 > 0 && t1 > t0;
+	return {
+		soft,
+		hard: hard >= soft ? hard : Math.ceil(soft * 1.3),
+		used: Math.floor(num("PLE_PACE_USED")),
+		t0: timed ? t0 : 0,
+		t1: timed ? t1 : 0,
+		role: env.PLE_PACE_ROLE === "check" ? "check" : "solve",
+	};
+}
+
+/** The share of the budget that is used: by calls or by the clock, whichever is further on. */
+export function paceFraction(calls: number, now: number, p: Pace): number {
+	const byTime = p.t1 > p.t0 ? (now - p.t0) / (p.t1 - p.t0) : 0;
+	return Math.max(calls / p.soft, byTime);
+}
+
+const PACE_STEPS: Record<Pace["role"], Array<[number, string]>> = {
+	solve: [
+		[
+			0.3,
+			"About a third of your budget is used. Stop gathering. In your next calls, write a complete first version of" +
+				" every required deliverable to its required location, from what you already know; refine and check it" +
+				" after it is saved.",
+		],
+		[
+			0.5,
+			"Half of your budget is used. Every required deliverable must already be saved in its required location. If" +
+				" one is not, write it in your very next call with what you have: work that is not saved when the budget" +
+				" ends counts for nothing.",
+		],
+		[
+			0.75,
+			"Three quarters of your budget is used. Finish: fix only errors you have demonstrated, read each deliverable" +
+				" back once, remove stray files from the working directory, then reply with your closing summary.",
+		],
+		[
+			0.9,
+			"Your budget is almost gone. Confirm that the deliverables are saved, then reply with your closing summary" +
+				" now; further tool calls will soon be refused.",
+		],
+	],
+	check: [
+		[
+			0.5,
+			"Half of this session's budget is used. Every required deliverable must exist in its required location now;" +
+				" save each repair as you make it.",
+		],
+		[
+			0.8,
+			"This session's budget is almost gone. Save now, then reply with the final message; further tool calls will" +
+				" soon be refused.",
+		],
+	],
+};
+const PACE_CLOCK_EVERY = 10;
+export const PACE_REFUSED =
+	"The call budget is used up, so this call was not run. Reply now with your closing summary: what you delivered," +
+	" where it is, and the main results.";
+
+/**
+ * Returns the note to append to a tool result, or "" for none: the furthest
+ * step of the budget newly passed (each is said once, recorded in `shown`), or
+ * a one-line clock every PACE_CLOCK_EVERY calls (the last one in `state`).
+ */
+export function paceNote(
+	calls: number,
+	now: number,
+	p: Pace,
+	shown: Set<number>,
+	state: { clockAt: number },
+): string {
+	const left = p.t1 > 0 ? `, ${Math.max(0, Math.round((p.t1 - now) / 60))} min left` : "";
+	const where = `[pace: call ${calls} of about ${p.soft}${left}]`;
+	const fraction = paceFraction(calls, now, p);
+	let step = "";
+	for (const [at, text] of PACE_STEPS[p.role]) {
+		if (fraction >= at && !shown.has(at)) {
+			shown.add(at);
+			step = text;
+		}
+	}
+	if (step) {
+		state.clockAt = calls;
+		return `\n${where} ${step}`;
+	}
+	if (calls - state.clockAt >= PACE_CLOCK_EVERY) {
+		state.clockAt = calls;
+		return `\n${where}`;
+	}
+	return "";
+}
+
+/**
  * Registers taskbridge-backed read, write, edit, and bash tools on the pi
  * coding agent extension API.
  */
@@ -193,5 +311,32 @@ export default function registerTaskTools(pi: ExtensionAPI) {
 
 	pi.on("before_agent_start", (event) => {
 		event.systemPromptOptions.cwd = WORKDIR;
+	});
+
+	// Pacing: count the model's tool calls (MCP tools too), say where the budget stands in the results, and refuse
+	// calls past the hard limit so the session ends with an answer instead of running out mid-analysis.
+	const pace = paceFromEnv(process.env);
+	if (!pace) return;
+	let calls = pace.used;
+	let refused = 0;
+	const shown = new Set<number>();
+	const state = { clockAt: pace.used };
+	pi.on("tool_call", (event) => {
+		if (event.parentToolCallId) return undefined;
+		if (calls >= pace.hard) {
+			refused += 1;
+			process.stderr.write(`pace: call refused (${refused}), budget of ${pace.hard} used\n`);
+			// after three refusals the agent is stopped; the harness goes on to the checking session
+			return { block: true, reason: PACE_REFUSED, terminate: refused >= 3 };
+		}
+		calls += 1;
+		return undefined;
+	});
+	pi.on("tool_result", (event) => {
+		if (event.parentToolCallId) return undefined;
+		const note = paceNote(calls, Date.now() / 1000, pace, shown, state);
+		if (!note) return undefined;
+		if (note.includes("] ")) process.stderr.write(`pace: ${note.trim().slice(0, 160)}\n`);
+		return { content: [...event.content, { type: "text" as const, text: note }] };
 	});
 }

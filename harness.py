@@ -33,6 +33,13 @@ Each task runs in three steps:
 3. A checking session with an empty context (`REVIEW`): it reads the
    instruction and the deliverables on disk, recomputes what the conclusions
    rest on, repairs what it can show is wrong, and writes the final message.
+   When the solving session saved nothing, it is a rescue session instead
+   (`RESCUE`): it writes the deliverables from the first session's notes.
+
+Every session has a budget of tool calls and a clock (`SOLVE_CALLS`,
+`CHECK_CALLS`). `task-tools.ts` tells the model where it stands in its tool
+results and refuses calls past the hard limit, so a session ends with its
+work saved and an answer, not in the middle of its analysis.
 
 The model is configured from the environment variables set by the evaluator in
 `models.json` for each task. Claude and Gemini models use their native APIs
@@ -53,6 +60,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import Any
 
 import taskbridge
@@ -91,7 +99,7 @@ UNKNOWN_MODEL = {"input": ["text"], "contextWindow": 128000, "maxTokens": 16384}
 # context, so a smaller window caps what a long task can cost. `reasoning` stays
 # unset: these models reject a thinking token budget, and the gateway applies
 # their highest thinking level when the request names none.
-CONTEXT_GUARD = 400_000
+CONTEXT_GUARD = 250_000
 GEMINI_MODEL = {
     "input": ["text", "image"],
     "contextWindow": CONTEXT_GUARD,
@@ -118,7 +126,16 @@ BRIEF = HERE / "brief.py"
 BRIEF_TIMEOUT_SEC = 240
 # the pack's hard limit in characters; a model with a smaller context window
 # gets one character per token of its window
-MAX_PACK_CHARS = 240_000
+MAX_PACK_CHARS = 120_000
+# Budgets in tool calls: the model is told where it stands from a third of the
+# first number on, and calls past the second are refused (task-tools.ts). The
+# first dev runs showed why: sessions that analysed for the whole six hours and
+# never wrote the deliverable.
+SOLVE_CALLS, SOLVE_HARD = 100, 130
+CHECK_CALLS, CHECK_HARD = 30, 40
+RESCUE_CALLS, RESCUE_HARD = 40, 55
+# marks the start of the task in its container, to tell what was written since
+MARK = "/tmp/.ple-start"
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 BRIEF_NOTE = (
     "\n\n---\nBriefing pack, made before any work on the task began: an"
@@ -130,51 +147,61 @@ BRIEF_NOTE = (
 )
 # a reply that ends with one of these stop reasons is not a finished answer
 UNFINISHED = {"toolUse", "tool_use", "error", "aborted", "length"}
-# the checking session gets this much of the task's time (time_share caps it at
-# a quarter of what is left), and is skipped when less than REVIEW_MIN_SEC is left
+# the checking session gets REVIEW_SHARE of the task's time, at least
+# REVIEW_RESERVE_SEC (time_share caps it at a quarter of what is left), and is
+# skipped when less than REVIEW_MIN_SEC is left
 REVIEW_RESERVE_SEC = 1800
+REVIEW_SHARE = 0.2
 REVIEW_MIN_SEC = 240
 # the earlier session's final message, as quoted to the checking session
 MAX_QUOTED_CHARS = 20000
 NOTE = (
     "You are working on an engineering task, as the engineer responsible for"
     " it. Your tools act on the task's Linux container, whose working"
-    " directory is {workdir}; it has no internet access. You have about"
-    " {minutes} minutes for this session; it is stopped when they are up.\n\n"
+    " directory is {workdir}; it has no internet access.\n\n"
+    "Budget: about {calls} tool calls and {minutes} minutes for this session,"
+    " whichever runs out first. Tool results carry [pace: ...] notes that say"
+    " where you stand; follow them. Calls past the budget are refused and the"
+    " session is stopped when the time is up. Only what is saved in the"
+    " required location then counts: an analysis that was never written into"
+    " the deliverable scores zero. Plan to finish inside the budget.\n\n"
     "How to work:\n"
     "1. Read the whole instruction. List every question it asks and every"
     " deliverable it names, with the exact file name, format, location, form"
     " or template, author, recipients and date it asks for.\n"
-    "2. Take stock of the record before you conclude anything. When a"
-    " briefing pack follows the instruction, it lists the files in the"
-    " working directory and holds the text of its documents: read all of it,"
-    " then open what it could not capture (drawings, images, large files)."
-    " When none follows, list the files yourself and open every document."
-    " Look at the tools you have. Weigh every document that could bear on"
-    " the task, including"
-    " the ones that look peripheral. Project records hold"
-    " superseded revisions, amended figures and documents that disagree."
-    " Decide which source governs (the latest revision, the certified or"
-    " signed document, the project's own procedure) and say what that rests"
-    " on.\n"
-    "3. Compute with code, not in your head. Carry units through every step,"
+    "2. Take stock of the record, within the first quarter of your budget."
+    " When a briefing pack follows the instruction, it lists the files in the"
+    " working directory and holds the text of its documents: use it instead"
+    " of extracting the documents again, and open only what it could not"
+    " capture (drawings, images, large files, exact tables). When none"
+    " follows, list the files yourself and open the documents. Look at the"
+    " tools you have. Project records hold superseded revisions, amended"
+    " figures and documents that disagree: decide which source governs (the"
+    " latest revision, the certified or signed document, the project's own"
+    " procedure) and say what that rests on.\n"
+    "3. Keep a running file /tmp/NOTES.md: the deliverables list, the"
+    " governing sources, each decision and each result as you reach it. Check"
+    " a thing once, write the outcome there, and move on; do not verify again"
+    " what the notes already settle.\n"
+    "4. Save a complete first version of every deliverable, in the required"
+    " location and format, by the time a third of your budget is used. Then"
+    " improve it in place.\n"
+    "5. Compute with code, not in your head. Carry units through every step,"
     " compare each result with the limit or criterion that governs it, and"
     " check that its magnitude is plausible.\n"
-    "4. When the result is checked mechanically (a script, a model, a design"
+    "6. When the result is checked mechanically (a script, a model, a design"
     " with constraints and an objective): first produce a deliverable that"
     " meets every hard constraint and save it, then improve the objective and"
     " check again after each change. Never give up a hard constraint for a"
     " better objective. Write your own check of the stated constraints and"
     " run the deliverable the way the instruction says it will be run.\n"
-    "5. Keep notes, drafts and helper scripts under /tmp, never in the"
+    "7. Keep notes, drafts and helper scripts under /tmp, never in the"
     " working directory: everything you leave there is read as part of your"
-    " answer. Put each deliverable exactly where and in the format the"
-    " instruction asks, and save a complete version early; work that is not"
-    " on disk when time runs out counts for nothing.\n"
-    "6. In a written deliverable, answer every question asked, each with its"
+    " answer.\n"
+    "8. In a written deliverable, answer every question asked, each with its"
     " number and unit, the basis and the working behind it, a clear"
     " disposition, and who has to do what next.\n"
-    "7. Before you finish, read each deliverable back from disk as its"
+    "9. Before you finish, read each deliverable back from disk once as its"
     " reader would (convert a document to text), compare it with your list"
     " from step 1, and fix what is missing or wrong.\n\n"
     "When you are done, reply with a summary of what you delivered and where,"
@@ -182,8 +209,10 @@ NOTE = (
 )
 REVIEW = (
     "\n\n---\nYou are the independent checker of the task above. An earlier"
-    " session of you worked on it; its files are in the container and its"
-    " closing report is quoted at the end. Do not trust the report.\n"
+    " session of you worked on it; its files are in the container, its notes"
+    " may be in /tmp/NOTES.md, and its closing report is quoted at the end."
+    " Do not trust the report. Your budget is small: spend it on the"
+    " deliverables, not on reading the record again.\n"
     "1. List from the instruction every question asked and every deliverable"
     " required (file name, format, location, form, people, date).\n"
     "2. Open each deliverable from disk. Confirm that it exists where it is"
@@ -202,8 +231,38 @@ REVIEW = (
     " stopped when its time is up.\n\n"
     "End with the final message for the person who asked: what is delivered"
     " and where, with the main results. It replaces the earlier report, so it"
-    " must stand on its own.\n\nThe earlier session's report:\n"
+    " must stand on its own.\n"
 )
+RESCUE = (
+    "\n\n---\nAn earlier session of you worked on the task above and used up"
+    " its budget without saving any deliverable: nothing in the working"
+    " directory was written or changed. Its notes, extracts and helper"
+    " scripts are under /tmp (listed below, newest first). Your budget is"
+    " small, so do not redo its analysis.\n"
+    "1. List from the instruction every deliverable required (file name,"
+    " format, location, form, people, date).\n"
+    "2. Read /tmp/NOTES.md if it exists, then the newest scripts under /tmp;"
+    " run the ones that produce results and take those as your basis.\n"
+    "3. Within your first ten calls, write a complete version of every"
+    " required deliverable to its required location, stating the assumptions"
+    " you had to make. A complete deliverable with stated assumptions beats"
+    " none.\n"
+    "4. With what is left, recompute the numbers that carry the conclusions,"
+    " fix what you can show is wrong, and save after every change. Keep your"
+    " own files under /tmp.\n\n"
+    "End with the final message for the person who asked: what is delivered"
+    " and where, with the main results.\n"
+)
+WRITTEN_NOTE = (
+    "\nFiles written or changed in the working directory since the task"
+    " began:\n"
+)
+TMP_NOTE = "\nFiles under /tmp, newest first:\n"
+STOPPED_NOTE = (
+    "The work was stopped by the task's time limit before a closing summary"
+    " was written. Files written or changed in the working directory:\n"
+)
+REPORT_NOTE = "\nThe earlier session's report:\n"
 
 
 def provider() -> tuple[str, dict[str, Any]]:
@@ -318,6 +377,8 @@ class Run:
       self, session: taskbridge.Session, model: str, publish: bool = True
   ):
     self.session, self.model, self.replies = session, model, 0
+    # tool calls Pi ran, over all runs of this session
+    self.calls = 0
     # the checking session keeps its text here until it ends cleanly, so a
     # half-finished check never replaces the solving session's final message
     self.publish, self.text = publish, ""
@@ -371,6 +432,7 @@ class Run:
           cache_read_tokens=u.get("cacheRead", 0),
       )
     elif kind == "tool_execution_start":
+      self.calls += 1
       await self.session.log(
           f"pi: {event.get('toolName')} {json.dumps(event.get('args'))[:300]}"
       )
@@ -440,6 +502,80 @@ def minutes_for(session: taskbridge.Session, reserve: float) -> int:
   return max(1, round((share or 21600) / 60))
 
 
+def paced(
+    env: dict[str, str],
+    session: taskbridge.Session,
+    role: str,
+    soft: int,
+    hard: int,
+    used: int,
+    started: float,
+    reserve: float,
+) -> dict[str, str]:
+  """Returns `env` with the budget `task-tools.ts` reads (`PLE_PACE_*`).
+
+  Args:
+    env: Environment dictionary passed to Pi subprocesses.
+    session: Active task session.
+    role: `solve` or `check`, which picks the wording of the pace notes.
+    soft: Tool calls the session is planned for.
+    hard: Tool calls after which further calls are refused.
+    used: Tool calls earlier runs of the same session made.
+    started: `time.time()` when the session's first run began.
+    reserve: The time reserve the run is started with, as for `run_process`.
+
+  Returns:
+    A copy of `env` with the budget set.
+  """
+  out = dict(env)
+  out.update(
+      PLE_PACE_ROLE=role,
+      PLE_PACE_SOFT=str(soft),
+      PLE_PACE_HARD=str(hard),
+      PLE_PACE_USED=str(used),
+  )
+  share = taskbridge.time_share(session.time_left(), reserve)
+  if share is not None:
+    out.update(
+        PLE_PACE_T0=f"{started:.0f}", PLE_PACE_T1=f"{time.time() + share:.0f}"
+    )
+  return out
+
+
+async def listing(session: taskbridge.Session, command: str) -> str | None:
+  """Runs a listing command in the task container; `None` when it failed."""
+  try:
+    done = await session.exec(command, timeout_sec=60)
+  except taskbridge.Cancelled:
+    raise
+  except Exception:  # pylint: disable=broad-exception-caught
+    return None
+  if done.get("exit_code") != 0:
+    return None
+  return CONTROL.sub("", str(done.get("output") or ""))[:6000].strip()
+
+
+async def written(session: taskbridge.Session) -> str | None:
+  """Lists the files in the working directory written since the task began.
+
+  Args:
+    session: Active task session.
+
+  Returns:
+    One path per line, an empty string when nothing was written, or `None`
+    when that cannot be told (no mark, a failed listing, a workdir of `/`).
+  """
+  workdir = session.workdir.rstrip("/")
+  if not workdir:
+    return None
+  return await listing(
+      session,
+      f"test -e {MARK} && find {shlex.quote(workdir)} -xdev -type f"
+      f" -newer {MARK} -not -path '*/.git/*' -not -path '*/node_modules/*'"
+      " -not -path '*/__pycache__/*' 2>/dev/null | head -n 80",
+  )
+
+
 async def solve(session: taskbridge.Session) -> str:
   """Runs Pi on a single task and returns the final response.
 
@@ -502,34 +638,54 @@ async def solve(session: taskbridge.Session) -> str:
           "--append-system-prompt",
       ]
 
-      def argv(reserve: float) -> list[str]:
-        """Returns Pi's command line, telling it the time this run gets."""
+      def argv(reserve: float, calls: int) -> list[str]:
+        """Returns Pi's command line, telling it the budget this run gets."""
         note = NOTE.format(
-            workdir=session.workdir, minutes=minutes_for(session, reserve)
+            workdir=session.workdir,
+            minutes=minutes_for(session, reserve),
+            calls=calls,
         )
         return base + [note]
 
       run = Run(session, model)
       window = limits_for(model)["contextWindow"]
+      await listing(session, f"touch {MARK}")
       pack = await briefing(session, min(MAX_PACK_CHARS, window))
       prompt = session.instruction + pack
       restarts = waited = choked = 0
+      # the checking session's share of the time
+      reserve = max(
+          REVIEW_RESERVE_SEC, REVIEW_SHARE * (session.time_left() or 0)
+      )
+      started = time.time()
       while True:
         before = run.begin()
         done = await taskbridge.run_process(
-            argv(REVIEW_RESERVE_SEC),
+            argv(reserve, max(10, SOLVE_CALLS - run.calls)),
             session,
-            env=env,
+            env=paced(
+                env,
+                session,
+                "solve",
+                SOLVE_CALLS,
+                SOLVE_HARD,
+                run.calls,
+                started,
+                reserve,
+            ),
             cwd=str(work),
             on_line=run.on_line,
             stdin=prompt.encode("utf-8", "replace"),
             # leaves the checking session its share of the time
-            stop_before_sec=REVIEW_RESERVE_SEC,
+            stop_before_sec=reserve,
             log_prefix="pi: ",
         )
         answered = run.replies - before
         left = session.time_left()
         if done.stopped or run.finished:
+          break
+        if run.calls >= SOLVE_HARD:
+          await session.log("harness: the call budget is used")
           break
         if left is not None and left < MIN_RESTART_SEC:
           break
@@ -560,7 +716,17 @@ async def solve(session: taskbridge.Session) -> str:
             f"pi exited with {done.code} before the model answered:"
             f" {done.stderr[-2000:]}"
         )
-      await review(session, argv, env, str(work), model, pack)
+      await session.log(
+          f"harness: solving session over: calls={run.calls},"
+          f" finished={run.finished}, stopped={done.stopped}"
+      )
+      await review(session, argv, env, str(work), model, pack, run.finished)
+      if not session.final_message:
+        # stopped by the time limit before any closing summary: say what is
+        # on disk, so the reader is pointed at the work that was saved
+        files = await written(session)
+        if files:
+          session.final_message = STOPPED_NOTE + files
   return session.final_message or "(pi stopped without a final message)"
 
 
@@ -571,6 +737,7 @@ async def review(
     cwd: str,
     model: str,
     pack: str,
+    solved: bool,
 ) -> None:
   """Runs a fresh Pi session that checks and repairs the first one's work.
 
@@ -580,19 +747,39 @@ async def review(
   a complete answer; a check cut short by the deadline, by a model error or by
   a crash keeps the earlier one.
 
+  When the solving session neither finished nor wrote a file in the working
+  directory, there is nothing to check: the session is told so and writes the
+  deliverables from the first session's notes under /tmp (`RESCUE`).
+
   Args:
     session: Active task session.
-    argv: Returns Pi's command line for a run with a given time reserve.
+    argv: Returns Pi's command line for a run with a given time reserve and
+      call budget.
     env: Environment dictionary passed to Pi subprocesses.
     cwd: Pi's scratch working directory.
     model: Model identifier string, for usage reports.
     pack: The briefing pack the solving session was given.
+    solved: Whether the solving session ended with a complete answer.
   """
   first = session.final_message
-  report = first[:MAX_QUOTED_CHARS] or "(it stopped without a report)"
-  prompt = (session.instruction + pack + REVIEW + report).encode(
-      "utf-8", "replace"
+  report = REPORT_NOTE + (
+      first[:MAX_QUOTED_CHARS] or "(it stopped without a report)"
   )
+  files = await written(session)
+  soft, hard = CHECK_CALLS, CHECK_HARD
+  if files == "" and not solved:
+    await session.log("harness: nothing was saved: rescue session")
+    soft, hard = RESCUE_CALLS, RESCUE_HARD
+    tmp = await listing(session, "ls -lt /tmp 2>/dev/null | head -n 60")
+    tail = RESCUE + TMP_NOTE + (tmp or "(could not be listed)") + "\n" + report
+  elif files == "":
+    tail = REVIEW + WRITTEN_NOTE + "(none)\n" + report
+  elif files:
+    tail = REVIEW + WRITTEN_NOTE + files + "\n" + report
+  else:
+    tail = REVIEW + report
+  prompt = (session.instruction + pack + tail).encode("utf-8", "replace")
+  started, used = time.time(), 0
   for attempt in (1, 2):
     left = session.time_left()
     if left is not None and left < REVIEW_MIN_SEC:
@@ -601,15 +788,18 @@ async def review(
     check = Run(session, model, publish=False)
     await session.log(f"harness: checking session {attempt} starts")
     done = await taskbridge.run_process(
-        argv(STOP_BEFORE_SEC),
+        argv(STOP_BEFORE_SEC, max(10, soft - used)),
         session,
-        env=env,
+        env=paced(
+            env, session, "check", soft, hard, used, started, STOP_BEFORE_SEC
+        ),
         cwd=cwd,
         on_line=check.on_line,
         stdin=prompt,
         stop_before_sec=STOP_BEFORE_SEC,
         log_prefix="pi: ",
     )
+    used += check.calls
     clean = check.finished and not done.stopped
     await session.log(
         f"harness: checking session ended, clean={clean},"
@@ -619,7 +809,7 @@ async def review(
       session.final_message = check.last
     elif check.text and not first:
       session.final_message = check.text
-    if clean or done.stopped or attempt == 2:
+    if clean or done.stopped or attempt == 2 or used >= hard:
       return
     left = session.time_left()
     if left is not None and left < OUTAGE_WAIT_SEC + REVIEW_MIN_SEC:
