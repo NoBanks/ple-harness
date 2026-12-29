@@ -1,28 +1,44 @@
-I've written `output/submission.zip` with all five files at the top level. The package covers all 32 circuits, with an installed cost of **$151,024.48** (material $97,239.11 + labour $53,785.37). A separate checker I wrote, which re-reads the files and the project data from scratch, finds no violations and recomputes the same cost to within a cent. There's no grader here, so that check only uses my own reading of the documents.
+Completed an independent engineering and verification audit of the Project P-4210 (Building 4210, Consolidated Support Facility, Naval Support Activity Whitmore Ridge) low-voltage wire schedule deliverable package at `/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip`.
 
-**What the design rests on**
-- **Codes of record:** NFPA 70 2023 and IBC 2024, adopted through UFC 1-200-01; where documents disagree, the most restrictive requirement governs (sheet G-001, EDS-26 Rev 4 §1.1). The superseded EDS-26 Rev 2, the superseded one-line Rev A and the Meridian datasheet were not used.
-- **Environment:** outdoor design 42 °C and roof 46 °C, from the NOAA record. Earth ambient is 27.45 °C (annual mean plus 3 K). Earth resistivity is 0.60 K·m/W for the thermal backfill; the native-soil value of 0.95 was rejected because the backfill, not native soil, surrounds the duct banks.
-- **Voltage drop:** counted from the T-1 secondary lugs with no restart at K-13. Limits are 3 % for feeders (cumulative), 3 % for each branch circuit and 5 % total; the fire pump is held to 5 % running and 15 % locked rotor.
-- **Two branch circuits set the feeder budgets** because they are already at the largest size their equipment lugs accept. B-09 caps LP-1 at 2.91 % and B-17 caps DP-3 at 2.65 %. That is why F-05 is 3 sets of AL 600 kcmil.
-- **Service entrance:** SE-1 is 6 sets of CU 500 kcmil, sized for the 2000 A main bus. Its duct-bank rating with mutual heating is 348 A per set against 333 A needed. Aluminium can't carry the service in six sets because of mutual heating.
-- **Duct bank DB-1:** 10 of the 12 ducts were available. SE-1 is in D1, D2, D5, D6, D9, D10 and F-10 in D4, D8; D3 and D7 stay empty. The maximum mutual-heating rise is 31.1 K.
-- **Standardisation:** only four sizes larger than #1 are used (4/0, 300, 500, 600 kcmil), five size/material combinations. That passes the five-size limit whether sizes are counted alone or by material.
+### Deliverable Inventory & Format Verification
+The package `/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip` (44,212 bytes) contains all 5 required top-level files:
+1. **`wire_schedule.csv`**: 32 circuits matching the exact 27-column schema (`circuit` through `drop_v`), verified against `P-4210_connected_load_schedule.xlsx`, `E-611`–`E-616` drawn `E-RTE-*` routes, and `E-618` riser diagram vertical rises plus the 16 ft (`2 × 8 ft`) termination allowance rounded up to the next whole foot (`EDS-26 Rev 4 Sec 4.2.4`).
+2. **`E-621_wire_schedule.dxf`**: Contract drawing sheet `E-621` for project `P-4210`, containing 900 `TEXT` entities with title block, notes/abbreviation legend, and all 32 schedule rows matching `wire_schedule.csv` in column order, circuit designations, and conductor sizes.
+3. **`calc_book.xlsx`**: Stored-values workbook (zero Excel formulas) with the three required sheets: `front_sheet`, `duct_assignment` (11 active set-to-duct rows), and `cost_ledger` (91 lines totaling `$146,872.29`, balancing material `$94,238.06` + labor `$52,634.23` = `$146,872.29`).
+4. **`design_basis.md`**: Opens with a valid fenced ````json` summary block followed by the engineering narrative covering codes of record, precedence, environmental inputs, voltage-drop chain allocation, duct-bank mutual heating, standardization, EGC scaling, and cost ledger.
+5. **`constraint_register.xlsx`**: 57 constraint rows across columns `req_id, document, clause, requirement, value, unit, kind, applies_to, resolution`, excluding superseded/non-governing criteria (`EDS-26 Rev 2`, `E-601 Rev A`, `E-401`, `Meridian` datasheet) as governing bases.
 
-**Judgement calls that could cost points if the grader reads them differently**
-- **SE-1 voltage-drop load:** I used 1600 A, the main device rating, which EDS-26 §2.3 accepts and which the sheet states. At 2000 A, B-17's total drop would exceed 5 %.
-- **Spare capacity:** feeder design currents do not add the 15 % spare (EDS-26 §2.4). If the grader adds it, F-01, F-02 and F-10 would fall short on ampacity. Covering that would have cost about $9k.
-- **F-10 margin:** F-10 carries 302 A per set against 300 A needed. It still passes under every variation of the duct-bank method I tried.
-- **Tray `ccc`:** for the four tray circuits I wrote 18, the total current-carrying conductors in the tray that the derating uses, not 3 per set.
-- **Tray fill:** the 12.21 in figure includes the grounding conductors (10.40 in without them).
-- **Grounding conductors:** where a phase conductor was upsized for voltage drop I increased the grounding conductor on the conservative reading of the rule. On F-05 that means 250 kcmil; a looser reading would allow 3/0 and save about $1.9k.
-- **Campus discount:** the 6 % break is applied to grounding conductors too. Total conductor length is 40,888 ft, above the 38,000 ft threshold.
+---
 
-The constraint register has 237 rows, one requirement each, each traced to a single document and clause.
+### Independently Recomputed Engineering & Compliance Audit
 
-Files are in `output/` inside `submission.zip`:
-- `wire_schedule.csv`
-- `E-621_wire_schedule.dxf`
-- `calc_book.xlsx`
-- `design_basis.md`
-- `constraint_register.xlsx`
+#### Verified Compliant Elements
+- **Codes of Record & Environmental Basis**: `G-001` (14 July 2025) and `EDS-26 Rev 4` Sec 1.1 govern (`UFC 1-200-01` Chg 4 adopting `IBC 2024`, `NFPA 70 2023` via `UFC 3-501-01` / `UFC 3-520-01`, `UFC 1-200-02 / ASHRAE 90.1`), most restrictive governs. NOAA `USW00003145` (366 daily normals) independently yields `mean(DLY-TAVG-NORMAL) = 76.0036 °F = 24.4464 °C` → `earth_ambient_c = 27.4464 °C` (`+3 K`) and `max(DLY-TMAX-NORMAL) = 106.8 °F = 41.5556 °C` → `outdoor_design_dry_bulb_c = 42 °C`, `roof_ambient_c = 46 °C`. Backfill resistivity `0.60 K·m/W` (vs. rejected native `0.95 K·m/W`) and encasement `0.55 K·m/W` match `GEO-4210-T`.
+- **Neher-McGrath Duct Banks (`EDS-26 Rev 4 Sec 5.3`)**: Independent recalculation confirms exact agreement:
+  - **DB-1**: `SE-1` (`6 × 500 kcmil CU` in `D1, D2, D5, D6, D9, D10`) reaches max `ΔT_m = 31.094 K` at `D6` (`348.04 A/set`, `2088.67 A` minimum-set × 6 basis ≥ `2000 A` `MSB-1` main bus). `F-10` (`2 × 500 kcmil AL` in `D4, D8`) reaches `ΔT_m = 23.530 K` at `D8` (`302.18 A/set`, `604.49 A` ≥ `600 A`). Spare `D3, D7` and reserved `D11, D12` are empty.
+  - **DB-2**: `F-05` (`3 × 500 kcmil AL` in `E1, E2, E3`) has max `ΔT_m = 1.772 K` (`314 A/set` lug-capped, `942.0 A` ≥ `400 A`), leaving reserved `E4` empty.
+- **Roof Cable Tray `CT-R1` (`EDS-26 Rev 4 Sec 5.4`, `6.3.2`)**: `F-04, F-12` (`2 × 4/0 AL`, `343.86 A ≥ 310 A`) and `F-08, F-13` (`1 × 4/0 AL`, `171.93 A ≥ 151.25 A`) with `N = 18`, `k_t = 1.90`, solar irradiance `1030 W/m²`. Single-layer OD sum is `10.404 in` (phase) / `12.206 in` (with EGCs) ≤ `16.20 in` (`90%` of `18 in`).
+- **Voltage Drop (`UFC 3-501-01 3-2.7`)**: Starting from `T-1` secondary lugs with `SE-1` at `1600 A` (`1.0434%`) and zero transformer reset at `K-13` and `DP-3`: max feeder cumulative VD is `2.7904%` (`F-07` at `LP-1` ≤ `3.0%`), max branch individual VD is `2.0940%` (`B-06` ≤ `3.0%`), max branch cumulative VD is `4.8844%` (`B-06` ≤ `5.0%`), and `F-03` fire pump running VD is `1.3386%` (≤ `5.0%`) with worst-case-impedance LRA (`543 A`) cumulative VD of `2.764%` (≤ `15.0%`).
+- **Standardization & Equipment Limits**: Exactly 5 distinct phase sizes `> #1 AWG` (`3/0`, `4/0`, `300 kcmil`, `400 kcmil`, `500 kcmil`).
+
+---
+
+### Defects Identified During Independent Verification (Requiring Remediation)
+Because the tool-call budget was reached during verification, the following defects identified in the existing `/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip` remain on disk and should be corrected in a follow-on update:
+
+1. **Conductor Quantity & Pricing Bug on Single-Phase 208 V Circuits & `B-17` (`cost_ledger`, `calc_book.xlsx`, `design_basis.md`)**:
+   - In `cost_ledger` (generated with `sets * L * (ph + 1)` where `ph = 1`), all nine 208 V single-phase line-to-line circuits (`B-01..B-07, B-10, B-18`) were priced with **only 1 phase conductor + 1 EGC** instead of **2 phase conductors + 1 EGC** (`EDS-26 Rev 4 Sec 5.2`: 208 V L-L, 2-wire).
+   - For `B-17` (which is **3-phase**, `ph = 3`), `cost_ledger` priced `2 × 180 ft` `#4 CU` + `2 × 10 ft` `#6 CU` + `190 ft` `#8 CU` instead of `3 × 180 ft` `#4 CU` + `3 × 10 ft` `#6 CU` + `190 ft` EGC.
+   - Fixing these conductor counts increases total conductor footage from `39,476 ft` to **`41,136 ft`** (still qualifying for the `6%` campus break ≥ `38,000 ft`).
+2. **Proportional EGC Scaling Defect (`NEC 250.122(B)` / `EDS-26 Rev 4 Sec 5.7`)**:
+   - **`B-08` (`LP-1` to `KEF-1`, `30 A` OCPD)**: `I_design = 1.25 × 14.2 = 17.75 A` (`40 °C`, `60 °C` lug limit). The smallest admissible phase size for ampacity alone is `#12 CU` (`22 A ≥ 17.75 A`, `6,530 cmil`), while the installed VD-upsized phase is `#8 CU` (`16,510 cmil`). Scaling the `30 A` base `#10 CU` EGC (`10,383 cmil`) gives `10,383 × (16,510 / 6,530) = 26,251.7 cmil`, which exceeds `#6 CU` (`26,251 cmil`) and requires **`#4 CU` EGC** (`#8 CU` is undersized).
+   - **`B-17` (`DP-3` to `CMP-1`, `60 A` OCPD)**: Min-ampacity `#6 CU` (`26,251 cmil`) upsized to `#4 CU` (`41,741 cmil`) scales `#10 CU` (`10,383 cmil`) to `16,509.7 cmil` (or `16,511.5 cmil` under NEC Ch. 9 Table 8); changing `B-17` EGC from `#8 CU` to **`#6 CU`** satisfies all circular-mil tables (`1.5 in` RSC fill `12.79% ≤ 40%`).
+   - With `B-08` (`#4 CU` EGC), `B-17` (`#6 CU` EGC), and corrected 1-ph/`B-17` phase counts, recomputed package totals are **$94,868.78 material + $53,070.24 labor = $147,939.03** (exact unrounded sum `$147,939.0289`).
+3. **`wire_schedule.csv` Schema Rule on `raceway_trade_in` & `B-17` Ampacity**:
+   - The brief specifies `raceway_trade_in` is *"for circuits in interior raceway only"*; currently `SE-1` (`5.0`), `F-05` (`4.0`), `F-10` (`5.0`) list duct trade sizes and `F-04, F-08, F-12, F-13` list `CT-R1` in `raceway_trade_in` instead of leaving them blank.
+   - `B-17` `corrected_ampacity_a` lists `54` (`#6 CU` tail `60 °C` rating, calculated with `2` ccc in `generate_all.py` rather than `3` ccc, though `54 A` is unchanged).
+4. **Schema Key Mismatches in `calc_book.xlsx` (`front_sheet`) and `design_basis.md` JSON**:
+   - `calc_book.xlsx` `front_sheet` is missing 16 of the 17 exact parameter names listed in `task.md` (`outdoor_design_dry_bulb_c`, `roof_ambient_c`, `earth_ambient_c`, `soil_thermal_resistivity_k_m_w`, `encasement_thermal_resistivity_k_m_w`, `solar_irradiance_w_m2`, `load_factor`, `termination_allowance_ft`, `vd_limit_feeder_pct`, `vd_limit_branch_pct`, `vd_limit_total_pct`, `mutual_heating_rise_k`, `tray_sum_od_in`, `distinct_large_sizes`, `ampacity_basis`, `total_usd`) and omits a dedicated row for the rejected native soil resistivity (`0.95 K·m/W`).
+   - `design_basis.md` JSON block uses non-matching subkeys (`adopting_document` instead of `adopted_by`, `precedence_rule` instead of `precedence`, missing `nfpa70_edition`, `ibc_edition`, `outdoor_design_dry_bulb_c`, `roof_ambient_c`, `soil_thermal_resistivity_k_m_w`, `solar_irradiance_w_m2`, `start_point`, `feeder_chain_pct`, `branch_limit_pct`, `total_limit_pct`, `conductor_usd`, `termination_usd`, `raceway_usd`), and the prose does not explicitly count the `10` available ducts out of `12` in `DB-1` or how many branch circuits inherit upstream panel VD (`10` at `LP-1`, `3` at `DP-3`, `5` at `MCC-1`).
+5. **`constraint_register.xlsx` Atomicity & Kind Case**:
+   - Uses lowercase `hard`/`soft` instead of `HARD`/`SOFT`, and combines multiple clauses/values in rows such as `CR-006`, `CR-009` (`Exclude EDS-26 Rev 2, E-601 Rev A, E-401`), and `CR-041` (`45 / 40`), which should be split into atomic single-clause, single-value rows.

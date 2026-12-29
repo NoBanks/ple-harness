@@ -1,46 +1,33 @@
-# Agent's final message
+The finished Materials Acceptance Record for Verification Register **Item 054** (Birchwood Village Expansion Program — Package A) has been reviewed, verified against the project record, corrected for citation precision and table layout, and saved in the required house template format at:
 
-The record is saved to `/filesystem/Thelbridge_Materials_Acceptance_Fill_Compaction_2026-0708.docx` (7 pages, house template). **The determination is REJECTED for all four tests (FD-14 to FD-17, Lift 6).**
+- **`/filesystem/Thelbridge_Materials_Acceptance_Fill_Compaction_2026-0708.docx`**
 
-**Acceptance basis and limits.** The basis is Article 3.4.B, using Vantree's modified Proctor test P04 (ASTM D1557 Method C): maximum dry density 128.4 pcf at 9.2% optimum moisture. That gives two limits, and both must be met at every test location:
-- dry density of at least 122.0 pcf;
-- moisture content between 8.2% and 11.2%.
+### Summary of Determination and Main Results
 
-The spec also requires at least three tests on this 11,400 sf lift.
+- **Acceptance Determination:** **`REJECTED`**
+  - Item 054 cannot be closed as accepted, and no subsequent work (capillary break drainage course, below-slab vapor retarder, or slab-on-grade concrete) may be constructed on the Block A slab-on-grade structural fill pad until the required physical rework, laboratory verification, and documentation are completed and accepted in writing.
 
-**What the record establishes, and what it doesn't.** The criterion itself is solidly established: Articles 3.4.B and 3.4.D, sheet S-201 Rev.4, the geotechnical report, and the EOR's confirmation under register item 027. The P04 values are not established for this fill:
-- P04 was tested on Larchwood Pit material.
-- The Contractor's placement log says this fill came from the stockpile north of Block C. RFI 079 accepted that stockpile only "subject to gradation retest."
-- There is no Proctor test, gradation or source identification on file for the stockpile.
+- **Acceptance Basis, Governing Limits, and Record Support:**
+  - **Specification Section 31 20 00 — Earth Moving, Rev.3 (03/06/2026)** governs (`Articles 1.2.A.1–2, 1.3.A, 1.3.E, 1.4.C, 2.1.A–D, 3.4.B, 3.4.D`). It classifies fill beneath slabs-on-grade as **Structural Fill** (`SM` or `SW-SM`, $\le 12\%$ passing No. 200 sieve, $\text{PI} \le 6$), designates **ASTM D1557 Method C** (Modified Proctor) as the mandatory laboratory reference, and expressly excludes **ASTM D698** (`Article 1.2.A.1`). Each test location must independently satisfy **both** **dry density $\ge 95\%$ of $\gamma_{d,\max}$** **and** **moisture content within $-1.0\%$ to $+2.0\%$ of $w_{\text{opt}}$** (`Articles 3.4.B` & `3.4.D`; affirmed by Verification Register Item 027).
+  - **Record Basis (`VMT-25-0918-P04`):** Kelbrook Geotechnical Report `KGI-2024-0417` Rev.2 (`§9.5`), Design Basis Memorandum `CB-DBM-001` Rev.2 (`§10`), Sheet `S-201` Rev.4 (`Detail 3`), closed `RFI 014` (`06/23/2025`), Submittal `31-PR-A` (`09/22/2025`, NET), Verification Register Item 012 (`09/22/2025`), and Rowan Bay's log `RB-FPR-BA-2026` establish **Vantree Report `VMT-25-0918-P04` (09/18/2025)**—ASTM D1557 Method C on Larchwood Pit `SM/SW-SM` structural fill ($9.4\%$ passing No. 200, non-plastic, $G_s = 2.68$)—as the Package A structural fill Proctor of record, with **$\gamma_{d,\max} = 128.4\text{ pcf}$** and **$w_{\text{opt}} = 9.2\%$**. This yields:
+    - **Minimum Dry Density:** **$\ge 121.98\text{ pcf}$** ($0.95 \times 128.4\text{ pcf}$; $122.0\text{ pcf}$ rounded per `VMT-25-0918-P04`)
+    - **Permissible Moisture Window:** **$8.2\%$ to $11.2\%$** ($9.2\% - 1.0\%$ to $+2.0\%$)
+  - **Placed-Material Correspondence Gap:** Unlike Block B fill hauled directly from Larchwood Pit (`RB-FPR-BB-2025`), Block A fill (`136` on-site haul units) was taken from the *"stockpile north of Block C — approved for reuse per RFI 079"* (`RB-FPR-BA-2026`). Closed `RFI 079` (`10/10/2025`) conditioned reuse on a gradation retest (`TPM-25-079`). Neither `TPM-25-079`, gradation/Atterberg test results verifying `Article 2.1`, nor chain-of-custody confirming that the stockpile corresponds to `VMT-25-0918-P04` rather than site-excavated sand or mixed fill (`Articles 1.3.E, 1.4.C, 3.7.A.2`) is in the record.
 
-So the P04 limits can support a rejection but not an acceptance.
+- **Evaluation of Report `SF-26-0708` (Lift 6, El. 748.6 ft, Tested 07/08/2026, Issued 07/09/2026):**
+  - **Erroneous Standard & Omitted Moisture Check:** `SF-26-0708` improperly used **ASTM D698 Method A** Report `VMT-2024-0403-P1B` ($\gamma_{d,\max} = 118.6\text{ pcf}$, $w_{\text{opt}} = 12.1\%$) for unsuitable Phase 1 Wexford Ridge clay borrow (`CL-ML`, $68\%$ passing No. 200, $\text{PI} = 11$)—inflating reported percent compaction by $7.9\text{–}8.1$ percentage points—and omitted moisture evaluation entirely, issuing a density-only acceptance prohibited by `Articles 1.5.B.1`, `3.4.B`, `3.4.D`, and `3.7.B`. (All four tests would also have failed moisture against the erroneous D698 $w_{\text{opt}}$, prompting Rowan Bay's open `RFI 125`.)
+  - **Recomputed Results Against `VMT-25-0918-P04` ($\gamma_{d,\max} = 128.4\text{ pcf}$, $w_{\text{opt}} = 9.2\%$):**
+    - **FD-14 (Grid B-3):** $124.8\text{ pcf}$ ($97.2\%$ — PASS density), $6.1\%$ moisture ($-3.1\%$ from $w_{\text{opt}}$, $2.1\%$ dry of $8.2\%$ min — **FAIL**) $\rightarrow$ **FAIL**
+    - **FD-15 (Grid D-5):** $123.5\text{ pcf}$ ($96.2\%$ — PASS density), $9.8\%$ moisture ($+0.6\%$ from $w_{\text{opt}}$ — **PASS**) $\rightarrow$ **PASS**
+    - **FD-16 (Grid F-4):** $122.9\text{ pcf}$ ($95.7\%$ — PASS density), $10.4\%$ moisture ($+1.2\%$ from $w_{\text{opt}}$ — **PASS**) $\rightarrow$ **PASS**
+    - **FD-17 (Grid G-2):** $126.1\text{ pcf}$ ($98.2\%$ — PASS density), $5.8\%$ moisture ($-3.4\%$ from $w_{\text{opt}}$, $2.4\%$ dry of $8.2\%$ min — **FAIL**) $\rightarrow$ **FAIL**
+    - Per `Article 3.4.C.3`, passing tests `FD-15` and `FD-16` cannot be averaged with failing tests `FD-14` and `FD-17`.
 
-**Results**
-- **SF-26-0708 used the wrong reference.** It used a standard Proctor (D698) on the Phase 1 Wexford Ridge borrow, a silty clay, which Article 1.2.A.1 excludes. It also checked density only. Its "PASS" results carry no weight under the section.
-- **Against P04:** FD-14 (6.1%) and FD-17 (5.8%) fail on moisture. FD-15 and FD-16 meet both limits but can't be accepted until the correct reference for the placed material exists.
-- **The rejection holds whatever the correct reference turns out to be.** The moisture readings span 5.8% to 10.4%, wider than the 3-point window, so at least two locations fail under any optimum.
-
-**Is the testing enough?** The test method, gauge calibration, test frequency and lift thickness all conform. It is enough to reject but not to accept:
-- there is no reference test on the material actually placed;
-- moisture was never evaluated;
-- the tester left at 11:30 while placement and grading ran until 17:00;
-- the gauge operator's qualifications aren't documented.
-
-**Lifts 1–5 should be treated as unverified.** The log cites lift-by-lift density reports FDR-BA-01 to -05, but none is in the record. The Contractor's own daily report for 06/30 and our June progress report both say density testing was only scheduled for 07/08. The test numbering doesn't add up. About 0.4 in of rain fell on the exposed Lift 5 surface, and the log doesn't mention it.
-
-**Before anything is built on this fill:**
-- a modified Proctor test, source identification and the gradation retest on the material actually placed;
-- full-lift rework of Lift 6, then retesting against both limits with oven-dry moisture checks;
-- Lifts 1–5 verified or remediated;
-- the proof-roll acceptance memo TPM-26-063 and the test-strip record placed on file;
-- SF-26-0708 withdrawn;
-- a new record with an ACCEPTED determination.
-
-The full action list is in Section 5 of the record.
-
-**Decisions for you**
-- **Signing:** I set it up as from Karen Tarbray to Adrian Vance, following the register assignment. It is unsigned and dated 07/15/2026 (the register's last-updated date); change the date at signing if needed.
-- **Closing item 054:** I recommend recording it as Closed-w-Comment with disposition REJECTED, and opening a follow-on item. That closes it by 07/20 while the pad stays on hold.
-- **Rework extent:** requiring rework of the whole lift is a judgment call, based on failures at both ends of the pad and Article 3.7.C. The alternative is to let the Contractor mark out the failing area with extra tests.
-- **Our own files:** memo TPM-26-063 and letter TPM-25-079 (the RFI 079 response) are Thelbridge documents that weren't in the record I had. Please check whether they exist.
-- **Kendrow's 07/14 email:** the record rejects his claim that SF-26-0708 is compliant. Per the register, the Level-3 pour hold-point is not conditioned on item 054.
+- **Testing Sufficiency & Prerequisites Required Before Building on This Fill:**
+  - Gauge calibration (`02/06/2026`), same-day standard counts (`2,478` / `738`), direct-transmission `6-in` testing, and `4` tests on the `11,400 sf` Lift 6 pad meet `Rev.3` frequency ($\ge 1$ per $5,000\text{ sf}$ and $\ge 3$ per lift; `RFI 065` requires administrative reconciliation), but operator qualification/calibration certificates are not attached, dedicated edge/plate-compacted zone verification (`6-in` loose lift limit per `Article 3.4.A`) is missing, and `SF-26-0708` covers **Lift 6 only**.
+  - **Required in hand before placing the capillary break course (`Article 2.3`), vapor retarder (`07-VB-A`), or slab-on-grade:**
+    1. **Stockpile Correspondence / Proctor Verification:** Produce `TPM-25-079` and gradation/Atterberg compliance (`SM`/`SW-SM`, $\le 12\%$ fines, $\text{PI} \le 6$) plus traceability linking the Block C-north stockpile to `VMT-25-0918-P04`—or perform a new ASTM D1557 Method C Proctor on the placed stockpile material and re-evaluate all six lifts.
+    2. **Subgrade, Test-Strip, and Lifts 1–5 Records:** Place in the record subgrade memo `TPM-26-063` (`06/18/2026`) and Vantree proof-roll report, the `06/19/2026` test-strip verification report, and Vantree reports `FDR-BA-01` through `FDR-BA-05` (reconciling the logged `15`-test count against Lift 6 starting at `FD-14` and documenting Lift 5 rework near Grid E-4; any lift evaluated under D698 or failing D1557 density/moisture requires rework/retest or SEOR/Geotech disposition).
+    3. **Lift 6 Rework & Retest:** Scarify, moisture-condition into the governing Modified Proctor window (`8.2%–11.2%` if `VMT-25-0918-P04` is confirmed), and recompact failing zones around Grids B-3 and G-2 plus any adjacent dry/disturbed areas and edge zones (`Articles 3.4.C`, `3.7.C`, `3.8.A`).
+    4. **Superseding Certified Field Density Report:** Vantree report sealed by Talia Brennard, PE covering post-rework Lift 6 retests against the confirmed ASTM D1557 Method C denominators, evaluating both density and moisture independently (`Articles 1.5.B.1`, `3.7.B`), with gauge calibration and technician qualification documented (`Article 1.4.B`).
+    5. **RFI Closure, Protection & Release:** Close open `RFI 125` (and reconcile `RFI 065`), maintain surface protection (`Article 3.8.A`), and issue a superseding `ACCEPTED` Materials Acceptance Record and written Thelbridge hold-point release prior to permanent construction on the fill.
