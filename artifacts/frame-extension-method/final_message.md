@@ -1,0 +1,31 @@
+Completed and independently verified the construction sequence and temporary works method package for `/filesystem/field_eng__constructability_4d__blind`, delivering all six required files under `/filesystem/field_eng__constructability_4d__blind/output/` and packaging them into `/filesystem/field_eng__constructability_4d__blind/output/submission.zip`.
+
+### Deliverables Verified on Disk and Inside `output/submission.zip`
+1. **`/filesystem/field_eng__constructability_4d__blind/output/construction_sequence.csv`** (294 activities across 42 zone-lifts, `L2`–`L4` × 14 zones):
+   - Covers every activity in `programme/activity_list.csv` with exact issued `duration_days`, `finish_day = start_day + duration_days`, and `crane_hours`.
+   - Enforces all 308 precedence edges from `programme/activity_list.csv` / `programme/precedence_index.csv` and single zone-lift occupancy per zone (`TWP-09` cl. 7.2).
+   - Programme spans days `0` to **`197`** (53-day margin beneath the `250`-day limit in `TWP-09` cl. 3.3; sum of zone-lift completion days = `4,004`, with final 28-day reshore removal on day `216`).
+   - Re-simulated peak daily resource demands stay within all `TWP-09` Rev C caps: crane **`9.88 / 10.0`** hr/day, gangs **`7 / 8`**, yard shoring/reshoring **`3,592.9 / 3,600.0`** sf, yard scaffold **`111.1 / 120.0`** ft, laydown **`16 / 16`** units (under both exclusive and pour-day-inclusive checks), and simultaneous stair-core shoring **`1 / 1`** (`Z-A-N`, `Z-B-S`, `Z-E-S`).
+   - All `workspace_volume_cf` values match `area_sf * clear_height_ft` (structural/shoring activities) or `face_length_ft * base_width_ft * height_above_grade_ft` (scaffold activities) within tolerance.
+
+2. **`/filesystem/field_eng__constructability_4d__blind/output/stability_check.csv`** (42 stages, one per zone-lift, all `verdict = pass`):
+   - `demand_lb` equals `max(12.0 * wind_exposed_sf, 0.02 * design_psf * area_sf)` across all 42 zone-lifts (`5,792.44 lb` to `9,511.70 lb`).
+   - Uses `adjacent_diaphragm` (`braced_bays = 0`, `capacity_lb = 200,000.0`) on 33 zone-lifts where an adjacent same-level zone reaches early-strike age strictly before `SHOR.start_day`, and `temporary_bracing` (`XB-1` at `4,000 lb/bay`, 2 bays = `8,000.0 lb`) on the 9 leading zone-lifts.
+
+3. **`/filesystem/field_eng__constructability_4d__blind/output/occupancy_report.csv`** (42 zone-lifts):
+   - Exact agreement with `construction_sequence.csv` and `programme/zone_work_schedule.csv` for `occupied_from_day`, `occupied_to_day`, `shored_from_day`, `shored_to_day`, `crane_hours_total`, and `laydown_units`.
+
+4. **`/filesystem/field_eng__constructability_4d__blind/output/temporary_works.json`** (`designer`: `Alex Rivera, PE (Qualified Temporary Works Engineer)`, `drawing_reference`: `TW-EXT-001-RevC`, 42 `zone_lifts`):
+   - **Shoring & Reshoring**: `SP-16` posts (`16.0 ft` max extension >= `13.826–13.836 ft` required, `6,000 lb` rated capacity) at `3.5 ft` spacing on occupied `L2` bands A–C (`387.6 psf`, `4,748.1 lb/post`) and crane-bucket bands E–G (`397.6 psf`, `4,870.6 lb/post`), and `4.0 ft` spacing on unoccupied pump zones (`372.6 psf`, `5,961.6 lb/post`). Early striking at mix `strike_days` (`7` days for `M40-PUMP`, `4` days for `M50-HE`) with `RS-16` reshores at `8.0 ft` centres (25% yard stock) removed at `POUR.finish_day + 28`.
+   - **Scaffolding & Access**: `SF-3` (`3.0 ft` base width, `7.0 ft` bay, `3 PL-95` planks/bay = `28.5 in` width, `4,500 lb` capacity, `7.5 in` gap) for `medium` (`L2` bands A–C, `1,000 lb/bay`) and `light` (`L2` band D, `L3`–`L4` bands A–D, `750 lb/bay`) zones; `SF-5` (`5.0 ft` base width, `7.0 ft` bay, `6 PL-95` planks/bay = `57.0 in` width, `9,000 lb` capacity, `3.0 in` gap) for `heavy` zones (bands E–G, `1,750 lb/bay`). Includes `platform_levels = 2` (rest platform) on `L3` (`35.42 ft`) and `L4` (`52.08 ft`), compliant tie elevations (`[13.0]`, `[13.0, 32.5]`, `[13.0, 32.5, 52.0]` for `SF-3`; `[]`, `[19.5]`, `[19.5, 45.5]` for `SF-5`), `42.0 in` guardrails, `6.0 in` front-edge gap, `hook_on_ladder` access, and `1.5 sf` mudsills (`bearing_pressure_psf <= 1,027.33 psf` vs `2,000 psf` limit).
+   - **Crane & Power Lines**: Single crane at central position `CP-C` (`98.0, 118.0`), serving all zones within `105.14 ft` centroid radius (`<= 140.0 ft` max radius, `>= 9,403.2 lb` capacity vs `<= 8,752.0 lb` outer-zone pick and `16,114.4 lb` vs `13,674.0 lb` at `Z-D-N`), using `29 CFR 1926.1408` `option3` Table A (`10.0 ft` minimum approach for `34.5 kV` `OHL-1` at `155.0 ft`) with `demarcated_radius_ft = 140.0` (`15.0 ft` clearance).
+   - Total temporary works component cost = **`23,645`** units; combined temporary works + programme cost (`4.0` units/day × `4,004` zone-lift finish days) = **`39,661`** units.
+
+5. **`/filesystem/field_eng__constructability_4d__blind/output/constraint_register.csv`** (72 requirements):
+   - Covers all 31 parameters in `rules/TWP-09_parameters.csv`, `TWP-09` Rev C clauses `3.1`–`10.2`, and the five adopted OSHA standards (`29 CFR 1926.451`, `1926.703`, `1926.250`, `1926.34`, `1926.1408`), with valid zone-lift `items_bound` and zero citations to superseded documents (`TWP-09_rev_B_SUPERSEDED.md`, `SUPERSEDED_baseline_programme_revA.csv`) or out-of-scope `MS-14`.
+
+6. **`/filesystem/field_eng__constructability_4d__blind/output/method_note.md`** (783 words):
+   - Explains governing document precedence (`TWP-09` Rev C over Rev B, Baseline Programme Rev A, and out-of-scope `MS-14`), the necessity of early striking with `RS-16` reshoring, zone-specific governing limits and safety margins, and carries the LivingBIM Dataset (`DOI 10.5281/zenodo.17934615`, CC BY 4.0) attribution.
+
+### Verification Summary
+- Verified archive integrity (`zipfile.testzip()` returned `None`), exact MD5 parity between all six files in `/filesystem/field_eng__constructability_4d__blind/output/` and `/filesystem/field_eng__constructability_4d__blind/output/submission.zip`, and 100% pass across all 294 activities, 42 zone-lifts, 72 constraint-register citations, and all structural, scaffold, stability, crane, egress, and resource limits. No helper files remain in `/filesystem/field_eng__constructability_4d__blind`.
